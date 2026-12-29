@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RUD · Packet simulator</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px system-ui,sans-serif;color:#172e44;background:#eef3f7;--green:#006e60;--line:#d7e0e8}
+body{margin:0}
+main,header>div{max-width:1320px;margin:auto;padding:0 3vw}
+header{background:#112b42;color:white}
+header>div,.bar,.buttons,.settings,.flow,.metrics{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header>div{height:60px}
+.logo{display:flex;gap:4px;transform:skew(-20deg)}
+.logo i{background:#55ddc3;width:7px;height:20px}
+.logo i:first-child{opacity:.5}.logo i:last-child{opacity:.75}
+header strong{font-size:18px;letter-spacing:.04em}header span{color:#bad0df}
+small{font-size:12px;color:#50697c}
+.flow{margin-left:auto;color:#b3f1e5;font:12px ui-monospace,monospace}
+.bar{justify-content:space-between;margin:24px 0 16px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.5px}h2{font-size:16px}
+button,a{display:inline-flex;align-items:center;justify-content:center;border:1px solid #bfced9;background:white;color:#233f57;font:600 14px system-ui;cursor:pointer;border-radius:7px;min-height:38px;padding:0 16px;text-decoration:none}
+button:hover,a:hover{border-color:var(--green);color:var(--green)}
+#run,a{background:var(--green);border-color:var(--green);color:white}
+#run:hover,a:hover{background:#00584c}
+#stop:enabled{color:#aa3727;border-color:#c15b4a}
+button:disabled{cursor:default;opacity:.46}
+fieldset{min-width:0;border:0;padding:0;margin:0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+section,.panel{background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 3px #16304d06}
+section{padding:16px 18px}
+section h2{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+section h2 span{color:#047565;font:600 12px ui-monospace,monospace;background:#e4f6f1;padding:4px 6px;border-radius:4px}
+label{display:flex;align-items:center;gap:8px}
+section label{justify-content:space-between;min-height:40px;font-size:13px}
+input{font:14px ui-monospace,monospace;color:#16344c;accent-color:var(--green);margin:0}
+input[type=number]{width:37%;min-width:90px;background:#f8fafc;border:1px solid #cfdbe5;padding:7px 8px;border-radius:5px}
+input:focus{outline:2px solid #0b917d;outline-offset:1px}
+input[type=checkbox]{width:16px;height:16px}
+.settings{padding:16px 2px;column-gap:26px}
+.settings small{margin-left:auto}
+.panel{overflow:hidden;margin-bottom:24px}
+.panel .bar{padding:14px 19px;margin:0}
+#status{display:inline-block;margin-left:10px;background:#e7edf3;color:#3c566d;border-radius:18px;padding:5px 11px;font-size:12px;vertical-align:middle}
+#status[data-state="COMPLETED"]{background:#dcf6ed;color:#006554}
+#status[data-state="RUNNING"]{background:#e0efff;color:#104f9b}
+#status.warn{background:#fff0d9;color:#944e0c}
+#time{margin-left:auto}
+progress{display:block;width:100%;height:4px;appearance:none;border:0;background:#e3ebf0}
+progress::-webkit-progress-bar{background:#e3ebf0}
+progress::-webkit-progress-value{background:#08a38d}
+progress::-moz-progress-bar{background:#08a38d}
+.metrics{align-items:stretch;gap:0;padding:20px 0}
+.metrics div{padding:0 20px;flex:1 1 135px;border-right:1px solid var(--line)}
+.metrics div:last-child{border:0}
+.metrics strong{display:block;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+summary{cursor:pointer;font-weight:600;padding:12px 19px;color:#31516d;border-top:1px solid var(--line)}
+pre{margin:0;background:#142e43;color:#d6f2f5;overflow:auto;padding:15px 19px;font:13px/1.7 ui-monospace,monospace}
+#error{background:#fff0e6;color:#942d12;padding:10px 15px;margin-bottom:12px;border-radius:6px}
+#error:empty,[hidden]{display:none}
+@media(max-width:940px){.grid{grid-template-columns:1fr 1fr}.settings small{margin:0}.flow{display:none}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.metrics{row-gap:14px}.buttons{gap:7px}.panel .bar{justify-content:start}#time{margin:0}.settings{gap:12px}}
+</style>
+<header><div><b class="logo"><i></i><i></i><i></i></b><strong>RUD</strong><span>Packet simulator</span>
+<div class="flow">01 Initiator &nbsp; → DATA &nbsp; / &nbsp; ACK ← &nbsp; 02 Target</div></div></header>
+<main>
+<form id="form">
+<div class="bar"><h1>Experiment settings</h1>
+<div class="buttons"><button type="button" id="reset" disabled>Reset</button><button type="button" id="stop" disabled>Stop</button><button id="run" disabled>▶ &nbsp; Run simulation</button></div></div>
+<p role="alert" id="error"></p>
+<fieldset id="params" disabled>
+<div class="grid" id="groups"></div>
+<div class="settings">
+<label><input type="checkbox" name="REORDERING">Reordering</label>
+<label><input type="checkbox" name="CAPTURE_PACKETS">Capture packets</label>
+<label><input type="checkbox" name="DEBUG_LOGGING">Debug log</label>
+<small id="timing"></small>
+</div>
+</fieldset>
+</form>
+<div class="panel">
+<div class="bar"><h2>Run results <span id="status" role="status">Connecting</span></h2><small id="time"></small>
+<a id="capture" target="_blank" rel="noopener" hidden>Open capture ↗</a></div>
+<progress id="progress" value="0" max="1"></progress>
+<div class="metrics">
+<div><small>DATA sent</small><strong id="sent">—</strong></div>
+<div><small>DATA received</small><strong id="received">—</strong></div>
+<div><small>Outstanding</small><strong id="outstanding">—</strong></div>
+<div><small>RETR_REQ</small><strong id="requests">—</strong></div>
+<div><small>Accepted requests</small><strong id="valid">—</strong></div>
+<div><small>Events</small><strong id="events">—</strong></div>
+</div>
+<details id="details" hidden open><summary>Full statistics</summary><pre id="report"></pre></details>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const form=$('form');
+const groups=[
+ ['Traffic & initiator', [
+  ['PACKET_COUNT','DATA packets'], ['RX_PACKET_COUNT','Reverse DATA packets'],
+  ['PACKET_SIZE_BYTES','Size (bytes)',1], ['START_PSN','Start PSN'],
+  ['RANDOM_SEED','Random seed',null], ['OUTSTANDING_LIMIT','Outstanding limit',1]]],
+ ['Target & feedback', [
+  ['MIN_DISTANCE','Min distance'], ['MAX_DISTANCE','Max distance',1],
+  ['FAR_COUNT_LIMIT','FAR count limit',1], ['MASK_FEEDBACK_LIMIT','MASK feedback limit',1],
+  ['ACK_EVERY_N_PACKETS','ACK interval (packets)',1], ['EVENT_LIMIT','Event limit',1]]],
+ ['Network', [
+  ['LINK_SPEED_GBPS','Link speed (Gbps)',0,'any'],
+  ['DATA_MIN_DELAY_NS','DATA min delay (ns)'], ['DATA_MAX_DELAY_NS','DATA max delay (ns)'],
+  ['ACK_MIN_DELAY_NS','ACK min delay (ns)'], ['ACK_MAX_DELAY_NS','ACK max delay (ns)'],
+  ['DATA_DROP_RATE','DATA drop rate',0,'any',1], ['ACK_DROP_RATE','ACK drop rate',0,'any',1]]]
+];
+for(const [index,[title,fields]] of groups.entries()){
+ const section=document.createElement('section');
+ section.innerHTML='<h2><span>0'+(index+1)+'</span>'+title+'</h2>';
+ for(const [name,label,min=0,step=1,max] of fields){
+  const line=document.createElement('label'),input=document.createElement('input');
+  line.textContent=label;line.title=name;
+  input.name=name;input.type='number';input.step=step;
+  if(min!==null)input.min=min;
+  if(max!==undefined)input.max=max;
+  input.required=!['EVENT_LIMIT','RX_PACKET_COUNT'].includes(name);
+  if(!input.required)input.placeholder=name==='EVENT_LIMIT'?'No limit':'Mirror TX';
+  line.append(input);section.append(line);
+ }
+ $('groups').append(section);
+}
+function timing(){
+ const interval=form.elements.PACKET_SIZE_BYTES.value*8/form.elements.LINK_SPEED_GBPS.value;
+ $('timing').textContent=(Number.isFinite(interval)?Number(interval.toFixed(3))+' ns per packet  ·  ':'')+
+   (form.elements.REORDERING.checked?'Random min–max delays':'Fixed min delays');
+}
+form.oninput=timing;
+function settings(){
+ return Object.fromEntries([...form.querySelectorAll('input')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
+}
+async function api(path,body){
+ const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!response.ok)throw Error((await response.json()).error||response.statusText);
+ return response.json();
+}
+let timer;
+function controls(running){
+ $('params').disabled=running;
+ $('run').disabled=running;
+ $('stop').disabled=!running;
+ $('reset').disabled=running;
+}
+function display(s){
+ const running=s.status==='RUNNING';
+ controls(running);
+ $('error').textContent=s.error||'';
+ $('status').textContent=s.status.replaceAll('_',' ');
+ $('status').dataset.state=s.status;
+ $('status').classList.toggle('warn',!['RUNNING','READY','COMPLETED'].includes(s.status));
+ $('progress').value=s.total?s.sent/s.total:0;
+ for(const key of ['sent','received','outstanding','requests','valid','events'])
+  $(key).textContent=s[key]?.toLocaleString()??'—';
+ $('time').textContent=s.events==null?'':s.time_ns.toLocaleString()+' ns simulated  ·  '+s.elapsed.toFixed(4)+' s execution';
+ $('details').hidden=!s.summary;
+ $('report').textContent=s.summary||'';
+ $('capture').hidden=!s.capture;
+ if(s.capture)$('capture').href='/'+s.capture;
+ if(running)timer=setTimeout(()=>update('/state'),150);
+}
+let revision=0;
+async function update(path,body){
+ const id=++revision;
+ clearTimeout(timer);
+ try{
+  const state=await api(path,body);
+  if(id===revision)display(state);
+ }catch(error){
+  if(id!==revision)return;
+  controls(false);
+  $('error').textContent=error.message;
+ }
+}
+form.onsubmit=e=>{
+ e.preventDefault();
+ const options=settings();
+ controls(true);
+ update('/start',options);
+};
+$('stop').onclick=()=>update('/stop',{});
+$('reset').onclick=()=>update('/reset',{});
+async function init(){
+ try{
+  const values=await api('/settings');
+  for(const [key,value] of Object.entries(values)){
+   const input=form.elements[key];
+   if(input.type==='checkbox')input.checked=value;
+   else input.value=value??'';
+  }
+  timing();
+  await update('/state');
+ }catch(error){$('error').textContent=error.message;}
+}
+init();
+</script>
+</html>
