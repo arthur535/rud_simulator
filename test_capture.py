@@ -1,4 +1,6 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
+from device import Policy
 from simulator import Simulator
 
 
@@ -39,8 +41,8 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((s.data_time_ps, s.time_ps), (100_000, 300_000))
 
     def test_observer(self):
-        a = Simulator(100, 0, record=True)
-        b = Simulator(100, 0, record=True, capture=True)
+        a = Simulator(100, 0, record=True, policy=Policy(retransmit=False))
+        b = Simulator(100, 0, record=True, capture=True, policy=Policy(retransmit=False))
         a.run()
         b.run()
         self.assertEqual(a.history, b.history)
@@ -54,7 +56,7 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNone(s.capture.rows[0][4])
         self.assertIsNotNone(s.capture.rows[0][3])
         for options in [dict(ack_drop=1), dict(data_drop=1)]:
-            s = Simulator(1, 0, capture=True, **options)
+            s = Simulator(1, 0, capture=True, policy=Policy(retransmit=False), **options)
             s.run()
             self.assertIsNone(s.capture.rows[-1][3])
             self.assertFalse(s.capture.pending)

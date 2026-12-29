@@ -1,3 +1,4 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
 from dataclasses import FrozenInstanceError
 
@@ -82,7 +83,7 @@ class InitiatorGenerationTests(unittest.TestCase):
                           d.future_retr_requests, d.ignored_retr_requests), (2, 1, 1, 4))
 
     def test_ignored_request_still_retires_data(self):
-        d = Device(0)
+        d = Device(0, Policy(retransmit=False))
         for _ in range(8):
             d.send()
         d.receive_ack(request(0, 0, 1 << 4))
@@ -115,7 +116,8 @@ class InitiatorGenerationTests(unittest.TestCase):
 
     def test_real_network_generation_change(self):
         s = Simulator(70, low=0, high=0, delays={0: 9000}, ack_low=0, ack_high=0,
-                      capture=True, record=True)
+                      capture=True, record=True,
+                      policy=Policy(retransmit=False))
         s.step()
         original = s.initiator.outstanding[0]
         with self.assertRaises(FrozenInstanceError):

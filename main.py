@@ -1,7 +1,7 @@
 import argparse
 
 import config
-from simulator import Simulator
+from simulator import POLICY_FIELDS, SIM_FIELDS, from_fields
 
 
 def summary(sim):
@@ -33,10 +33,23 @@ def summary(sim):
             f"   stale {a.stale_retr_requests}   future {a.future_retr_requests}   transitions {a.generation_transitions}",
             f"    target RX {b.received}   unique {unique}   LAST_ACKED_PSN {b.ack_psn}   max distance {b.max_distance}"
             f"   FAR inc/reset {b.far}/{b.far_resets}   MASK {b.mask_acks}   requests {b.requests}",
+            f"    retransmitted {a.retransmitted}   timeouts {a.timeouts}   error {a.error or b.error or 'none'}",
             f"    near through {b.min_boundary}   far from {b.max_boundary}   FAR_COUNT {b.far_count}",
             f"    regular ACKs {b.regular_acks}   total ACKs {b.acks_generated}   goodput {goodput:.3f} Gbps"
             f"   utilization {utilization:.2f}%   out of order {b.out_of_order}   duplicates {b.duplicates}",
         ])
+    paths = sim.selectors["TX"]
+    if sim.opcode != "raw":
+        for name, (a, b, _, count) in sim.channels.items():
+            if not count:
+                continue
+            good = sum(status == "success" for _, status in a.send_cqes)
+            lines.append(f"{name} messages {sim.opcode}   send CQEs {good}/{len(a.workload.messages)} ok, "
+                         f"{len(a.send_cqes) - good} failed   receive CQEs {len(b.recv_cqes)}   RNR drops {b.rnr_drops}"
+                         f"   responses {a.response_count}   atomics executed {b.atomics_executed}"
+                         f"   local retransmits {a.local_requests}")
+    if paths.paths > 1:
+        lines.append(f"Paths {paths.paths}   TX per path {paths.sent if paths.paths <= 16 else paths.sent[:16]}")
     lines.append(f"Network   drops DATA {data_loss} / ACK {ack_loss}   latency avg/max "
                  f"{sim.latency_sum/max(sim.delivered,1)/1000:.2f}/{sim.max_latency/1000:.2f} ns"
                  f"   {total/max(sim.elapsed,1e-12):,.0f} DATA/s")
@@ -56,10 +69,23 @@ def main():
     parser.add_argument("--rx-count", type=int, default=config.RX_PACKET_COUNT)
     parser.add_argument("--begin", type=int, default=config.EVENT_START)
     parser.add_argument("--end", type=int, default=config.EVENT_STOP)
-    parser.add_argument("--outstanding-limit", type=int, default=config.OUTSTANDING_LIMIT)
+    parser.add_argument("--outstanding-limit", type=int, default=None)
     parser.add_argument("--reordering", action=argparse.BooleanOptionalAction, default=config.REORDERING)
     parser.add_argument("--capture", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--profile", choices=sorted(config.PROFILES), help="Load a settings bundle")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="Override any config.py setting, repeatable")
     args = parser.parse_args()
+    # Profile and --set values replace config defaults; explicit flags win.
+    overrides = dict(config.PROFILES.get(args.profile, {}))
+    for item in args.set:
+        name, separator, value = item.partition("=")
+        if not separator or name not in {**POLICY_FIELDS, **SIM_FIELDS}:
+            parser.error(f"Unknown setting {item}")
+        overrides[name] = value
+    if args.outstanding_limit is None:
+        args.outstanding_limit = overrides.get("OUTSTANDING_LIMIT", config.OUTSTANDING_LIMIT)
+    args.overrides = overrides
     if args.web:
         from browser_ui import serve
         try:
@@ -75,9 +101,13 @@ def main():
         return
     if args.capture is None:
         args.capture = config.CAPTURE_PACKETS
+    fields = {key: getattr(config, key) for key in {**POLICY_FIELDS, **SIM_FIELDS}}
+    fields.update(PACKET_COUNT=args.count, RX_PACKET_COUNT=args.rx_count,
+                  OUTSTANDING_LIMIT=args.outstanding_limit)
+    fields.update(args.overrides)
     try:
-        sim = Simulator(**{k: v for k, v in vars(args).items()
-                           if k not in ("ui", "visualize", "headless", "web", "port", "no_browser")})
+        sim = from_fields(fields, begin=args.begin, end=args.end, reordering=args.reordering,
+                          capture=args.capture)
     except ValueError as error:
         parser.error(str(error))
     sim.run()

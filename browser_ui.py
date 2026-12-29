@@ -13,14 +13,20 @@ FIELDS = """
 PACKET_COUNT RX_PACKET_COUNT PACKET_SIZE_BYTES START_PSN RANDOM_SEED
 OUTSTANDING_LIMIT MIN_DISTANCE MAX_DISTANCE FAR_COUNT_LIMIT MASK_FEEDBACK_LIMIT
 ACK_EVERY_N_PACKETS LINK_SPEED_GBPS DATA_MIN_DELAY_NS DATA_MAX_DELAY_NS
-ACK_MIN_DELAY_NS ACK_MAX_DELAY_NS DATA_DROP_RATE ACK_DROP_RATE EVENT_LIMIT
+DELAY_MODEL MAX_PATH_DELAY_NS ACK_MIN_DELAY_NS ACK_MAX_DELAY_NS DATA_DROP_RATE ACK_DROP_RATE EVENT_LIMIT
+RETRANSMISSION RETRY_TIMEOUT_NS RETRY_LIMIT PSN_WINDOW
+OPCODE MESSAGE_PACKETS RQ_DEPTH RQ_REPOST_NS MAX_RD_ATOMIC BAD_RKEY_MESSAGE
+PATHS BYTES_PER_PATH PATH_SKEW_NS
 """.split()
 
 
 class Experiment:
     def __init__(self, args, summary):
         self.summary = summary
-        self.defaults = {key: getattr(config, key) for key in FIELDS}
+        overrides = getattr(args, "overrides", {})
+        # Profile settings without a form field are applied to every run.
+        self.hidden = {key: value for key, value in overrides.items() if key not in FIELDS}
+        self.defaults = {key: overrides.get(key, getattr(config, key)) for key in FIELDS}
         self.defaults.update(PACKET_COUNT=args.count, RX_PACKET_COUNT=args.rx_count,
                              OUTSTANDING_LIMIT=args.outstanding_limit, REORDERING=args.reordering,
                              CAPTURE_PACKETS=args.capture is not False, DEBUG_LOGGING=config.DEBUG_LOGGING)
@@ -41,10 +47,10 @@ class Experiment:
             raise ValueError("A simulation is already running.")
         if not isinstance(settings, dict) or settings.keys() != self.defaults.keys():
             raise ValueError("Invalid settings. Reload the dashboard.")
-        for key in ("REORDERING", "CAPTURE_PACKETS", "DEBUG_LOGGING"):
+        for key in ("REORDERING", "CAPTURE_PACKETS", "DEBUG_LOGGING", "RETRANSMISSION"):
             if type(settings[key]) is not bool:
                 raise ValueError(f"Invalid option {key}")
-        sim = from_fields({k: settings[k] for k in FIELDS},
+        sim = from_fields({**self.hidden, **{k: settings[k] for k in FIELDS}},
                           reordering=settings["REORDERING"], capture=settings["CAPTURE_PACKETS"],
                           debug=settings["DEBUG_LOGGING"], record=False)
         self.reset()

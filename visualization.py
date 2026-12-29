@@ -86,7 +86,7 @@ class Viewer:
             if due is not None:
                 self.flight[name, psn] = self.now, due, retr_id
         else:
-            del self.flight[name, psn]
+            self.flight.pop((name, psn), None)
             self.recent[name] = (self.recent[name] + [f"{psn}/{retr_id}"])[-10:]
         self.position += 1
         if self.position == len(self.sim.history):
@@ -158,7 +158,8 @@ class Dashboard:
         self.fig.text(.36, .944, "Device 1 (Initiator)    →    DATA    →    Device 2 (Target)        |        ACK / MASK    ←", color="#183451")
         self.result = self.fig.text(.035, .34, "Ready", va="top", family="monospace",
                                     size=9, linespacing=1.2, color="#183451")
-        defaults = dict(PACKET_COUNT=args.count, RX_PACKET_COUNT=args.rx_count,
+        self.overrides = getattr(args, "overrides", {})
+        defaults = dict(self.overrides, PACKET_COUNT=args.count, RX_PACKET_COUNT=args.rx_count,
                         OUTSTANDING_LIMIT=args.outstanding_limit, EVENT_START=args.begin, EVENT_STOP=args.end)
         groups = [
             (.035, .88, "General", "PACKET_COUNT RX_PACKET_COUNT PACKET_SIZE_BYTES START_PSN RANDOM_SEED"),
@@ -201,7 +202,7 @@ class Dashboard:
 
         self.replay, debug, save = self.flags.get_status()
         reorder, capture = self.network_flags.get_status()
-        return from_fields({key: box.text for key, box in self.inputs.items()},
+        return from_fields({**self.overrides, **{key: box.text for key, box in self.inputs.items()}},
                            reordering=reorder, capture=capture, debug=debug,
                            record=save or self.replay, begin=self.begin, end=self.end)
 

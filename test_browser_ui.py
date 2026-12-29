@@ -1,3 +1,4 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
 from argparse import Namespace
 from pathlib import Path

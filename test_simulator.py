@@ -1,3 +1,4 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
 
 from simulator import Simulator, PACKET_ARRIVAL

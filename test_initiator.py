@@ -1,3 +1,4 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
 
 from device import Device, Policy
@@ -102,7 +103,7 @@ class InitiatorTests(unittest.TestCase):
 
     def test_loss(self):
         for drop in (dict(data_drop=1), dict(ack_drop=1)):
-            s = Simulator(100, 0, outstanding_limit=8, **drop)
+            s = Simulator(100, 0, outstanding_limit=8, policy=Policy(retransmit=False), **drop)
             self.assertEqual(s.run(), "STALLED")
             self.assertEqual(len(s.a.outstanding), 8)
             self.assertFalse(s.queue)

@@ -13,6 +13,7 @@ class Network:
         self.random = Random(seed)
         self.low, self.high = low, high
         self.delays = delays or {}
+        self.path_delays = None  # Fixed delay per path, when set.
 
     def arrival(self, packet, now):
         if self.drop_rate and self.random.random() < self.drop_rate:
@@ -20,7 +21,10 @@ class Network:
             return None
         delay = self.delays.get(packet.psn)
         if delay is None:
-            delay = self.random.randint(self.low, self.high) if self.reordering else self.low
+            if self.path_delays:
+                delay = self.path_delays[packet.path] if self.reordering else 0
+            else:
+                delay = self.random.randint(self.low, self.high) if self.reordering else self.low
         if type(delay) is not int or delay < 0:
             raise ValueError("Delay must be a nonnegative integer in ns")
         return now + delay * 1000
@@ -35,9 +39,13 @@ class AckNetwork:
         self.reordering = reordering
         self.random = Random(seed)
         self.low, self.high, self.drop_rate = low, high, drop_rate
+        self.path_delays = None
 
-    def arrival(self, now):
+    def arrival(self, now, path=0):
         if self.drop_rate and self.random.random() < self.drop_rate:
             return None
-        delay = self.random.randint(self.low, self.high) if self.reordering else self.low
+        if self.path_delays:
+            delay = self.path_delays[path] if self.reordering else 0
+        else:
+            delay = self.random.randint(self.low, self.high) if self.reordering else self.low
         return now + 1000 * delay

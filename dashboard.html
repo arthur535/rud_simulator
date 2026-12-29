@@ -34,7 +34,7 @@ section h2 span{color:#047565;font:600 12px ui-monospace,monospace;background:#e
 label{display:flex;align-items:center;gap:8px}
 section label{justify-content:space-between;min-height:40px;font-size:13px}
 input{font:14px ui-monospace,monospace;color:#16344c;accent-color:var(--green);margin:0}
-input[type=number]{width:37%;min-width:90px;background:#f8fafc;border:1px solid #cfdbe5;padding:7px 8px;border-radius:5px}
+input[type=number],input[type=text],select{width:37%;min-width:90px;background:#f8fafc;border:1px solid #cfdbe5;padding:7px 8px;border-radius:5px}
 input:focus{outline:2px solid #0b917d;outline-offset:1px}
 input[type=checkbox]{width:16px;height:16px}
 .settings{padding:16px 2px;column-gap:26px}
@@ -72,6 +72,7 @@ pre{margin:0;background:#142e43;color:#d6f2f5;overflow:auto;padding:15px 19px;fo
 <div class="grid" id="groups"></div>
 <div class="settings">
 <label><input type="checkbox" name="REORDERING">Reordering</label>
+<label><input type="checkbox" name="RETRANSMISSION">Retransmission</label>
 <label><input type="checkbox" name="CAPTURE_PACKETS">Capture packets</label>
 <label><input type="checkbox" name="DEBUG_LOGGING">Debug log</label>
 <small id="timing"></small>
@@ -107,21 +108,45 @@ const groups=[
   ['ACK_EVERY_N_PACKETS','ACK interval (packets)',1], ['EVENT_LIMIT','Event limit',1]]],
  ['Network', [
   ['LINK_SPEED_GBPS','Link speed (Gbps)',0,'any'],
+  ['DELAY_MODEL','Delay model',null,null,null,['tb','random']],
+  ['MAX_PATH_DELAY_NS','tb: max path delay (0 = auto)'],
   ['DATA_MIN_DELAY_NS','DATA min delay (ns)'], ['DATA_MAX_DELAY_NS','DATA max delay (ns)'],
   ['ACK_MIN_DELAY_NS','ACK min delay (ns)'], ['ACK_MAX_DELAY_NS','ACK max delay (ns)'],
-  ['DATA_DROP_RATE','DATA drop rate',0,'any',1], ['ACK_DROP_RATE','ACK drop rate',0,'any',1]]]
+  ['DATA_DROP_RATE','DATA drop rate',0,'any',1], ['ACK_DROP_RATE','ACK drop rate',0,'any',1]]],
+ ['Recovery', [
+  ['RETRY_TIMEOUT_NS','Retry timeout (ns, 0 off)'], ['RETRY_LIMIT','Retry limit (8 = infinite)'],
+  ['PSN_WINDOW','PSN window (0 off)']]],
+ ['Messages', [
+  ['OPCODE','Opcode',null,null,null,['raw','send','send_imm','write','write_imm','read','atomic_fadd','atomic_cswap','mix']],
+  ['MESSAGE_PACKETS','Packets per message',1], ['RQ_DEPTH','Receive WRs (0 = unlimited)'],
+  ['RQ_REPOST_NS','Receive repost delay (ns)'], ['MAX_RD_ATOMIC','Atomic table size',1],
+  ['BAD_RKEY_MESSAGE','Bad rkey message (-1 none)',-1]]],
+ ['Paths', [
+  ['PATHS','Paths (0 = auto)'], ['BYTES_PER_PATH','Bytes per path (0 = auto)'], ['PATH_SKEW_NS','Delay step per path (ns)']]]
 ];
 for(const [index,[title,fields]] of groups.entries()){
  const section=document.createElement('section');
  section.innerHTML='<h2><span>0'+(index+1)+'</span>'+title+'</h2>';
- for(const [name,label,min=0,step=1,max] of fields){
-  const line=document.createElement('label'),input=document.createElement('input');
+ for(const [name,label,min=0,step=1,max,kind] of fields){
+  const line=document.createElement('label');
   line.textContent=label;line.title=name;
-  input.name=name;input.type='number';input.step=step;
-  if(min!==null)input.min=min;
-  if(max!==undefined)input.max=max;
-  input.required=!['EVENT_LIMIT','RX_PACKET_COUNT'].includes(name);
-  if(!input.required)input.placeholder=name==='EVENT_LIMIT'?'No limit':'Mirror TX';
+  let input;
+  if(Array.isArray(kind)){
+   input=document.createElement('select');
+   for(const value of kind)input.add(new Option(value,value));
+  }else{
+   input=document.createElement('input');
+   input.type=kind||'number';
+   if(!kind){
+    input.step=step??1;
+    if(min!==null)input.min=min;
+    if(max!=null)input.max=max;
+   }
+   input.required=!['EVENT_LIMIT','RX_PACKET_COUNT'].includes(name);
+   if(name==='EVENT_LIMIT')input.placeholder='No limit';
+   if(name==='RX_PACKET_COUNT')input.placeholder='Mirror TX';
+  }
+  input.name=name;
   line.append(input);section.append(line);
  }
  $('groups').append(section);
@@ -129,11 +154,12 @@ for(const [index,[title,fields]] of groups.entries()){
 function timing(){
  const interval=form.elements.PACKET_SIZE_BYTES.value*8/form.elements.LINK_SPEED_GBPS.value;
  $('timing').textContent=(Number.isFinite(interval)?Number(interval.toFixed(3))+' ns per packet  ·  ':'')+
-   (form.elements.REORDERING.checked?'Random min–max delays':'Fixed min delays');
+   (form.elements.DELAY_MODEL.value==='tb'?(form.elements.REORDERING.checked?'Fixed delay per path':'No delay'):
+   form.elements.REORDERING.checked?'Random min–max delays':'Fixed min delays');
 }
 form.oninput=timing;
 function settings(){
- return Object.fromEntries([...form.querySelectorAll('input')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
+ return Object.fromEntries([...form.querySelectorAll('input,select')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
 }
 async function api(path,body){
  const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

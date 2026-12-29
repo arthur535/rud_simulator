@@ -1,3 +1,4 @@
+import classic_settings  # noqa: F401  Must be first.
 import unittest
 from dataclasses import FrozenInstanceError
 
@@ -92,7 +93,7 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(s.time_ps, s.data_time_ps + 5_000_000)
 
     def test_loss(self):
-        s = Simulator(8, 0, low=0, high=0, policy=Policy(mask_limit=4, ack_every=4), ack_drop=1)
+        s = Simulator(8, 0, low=0, high=0, policy=Policy(mask_limit=4, ack_every=4, retransmit=False), ack_drop=1)
         s.run()
         self.assertEqual((s.b.acks_dropped, s.a.acks_received, s.b.received), (2, 0, 8))
 
@@ -104,7 +105,8 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(sorted(psns), list(range(3, 100, 4)))
 
     def test_request_without_retransmission(self):
-        s = Simulator(40, 0, low=0, high=0, policy=Policy(maximum=33), delays={0: 5000})
+        s = Simulator(40, 0, low=0, high=0, policy=Policy(maximum=33, retransmit=False),
+                      delays={0: 5000})
         s.run()
         self.assertEqual((s.b.requests, s.a.requests_received), (1, 1))
         self.assertEqual((s.a.sent, s.b.ack_psn), (40, 39))

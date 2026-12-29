@@ -18,11 +18,11 @@ tr:hover,tr.selected{background:#205999;color:white}article{margin:0 22px 16px;b
 <header><strong>RUD / Packet capture</strong> TRACE_TITLE</header>
 <nav>
 <select id="dir"><option value="">Both directions</option><option value="TX">TX · Device 1 → Device 2</option><option value="RX">RX · Device 2 → Device 1</option></select>
-<select id="kind"><option value="">All packets</option><option>DATA</option><option>ACK</option><option>MASK</option><option>RETR_REQ</option><option>Dropped</option></select>
+<select id="kind"><option value="">All packets</option><option>DATA</option><option>ACK</option><option>RESP</option><option>MASK</option><option>RETR_REQ</option><option>Dropped</option></select>
 <input id="psn" placeholder="PSN / ACK_PSN">
 <input id="retr" placeholder="retrID" aria-label="retrID">
 <label>In flight at <input id="time" type="number" min="0" step=".001" placeholder="time in ns"></label>
-<select id="sort"><option>Send order</option><option>Arrival order</option></select>
+<select id="sort"><option>Send order</option><option>Arrival order</option><option>Data arrival · ACK send</option></select>
 <button id="clear">Clear filters</button>
 </nav>
 <section id="list" tabindex="0" aria-label="Captured packets"><table><thead><tr><th>No.</th><th>Sent ns</th><th>Arrived ns</th><th>Delay ns</th><th>Path</th><th>Type</th><th>PSN / ACK_PSN</th><th>retrID</th><th>Feedback</th></tr></thead><tbody id="rows"></tbody></table></section>
@@ -34,6 +34,9 @@ const el=id=>document.getElementById(id), ns=t=>(t/1000).toFixed(3);
 const list=el('list'), rows=el('rows');
 const rowHeight=list.querySelector('thead').offsetHeight;
 let filtered=packets, selected=null, lastStart=-1, lastEnd=-1;
+function sortKey(r){
+ return r[5]==='ACK'?r[2]:(r[4]==null?Infinity:r[3]);
+}
 function filter(){
  const dir=el('dir').value,k=el('kind').value,p=el('psn').value.trim(),t=el('time').value;
  const retr=el('retr').value.trim();
@@ -41,7 +44,10 @@ function filter(){
  filtered=packets.filter(r=>(!dir||r[1]===dir)&&(!p||r[6]===p)&&(!retr||r[10]===retr)&&
   (!k||r[5]===k||(k==='MASK'&&r[7]!=null)||(k==='RETR_REQ'&&r[9])||(k==='Dropped'&&r[3]==null))&&
   (!t||(at<=TRACE_END&&r[3]!=null&&r[2]<=at&&(r[4]==null||at<r[3]))));
- if(el('sort').selectedIndex) filtered.sort((a,b)=>(a[4]??Infinity)-(b[4]??Infinity));
+ const mode=el('sort').selectedIndex;
+ if(mode===1) filtered.sort((a,b)=>(a[4]??Infinity)-(b[4]??Infinity));
+ // Mixed: ACKs by send time, everything else (DATA, RESP) by arrival. Dropped rows sink to the end.
+ if(mode===2) filtered.sort((a,b)=>sortKey(a)-sortKey(b));
  resetList();
 }
 function inspect(row,r){
@@ -57,7 +63,7 @@ function inspect(row,r){
  if(r[12])text+='   ·   Request '+r[12];
  if(r[7]!=null){
   const bits=BigInt('0x'+r[8]),set=[];
-  for(let i=0;i<64;i++)if(bits&(1n<<BigInt(i)))set.push(r[7]*64+i);
+  for(let i=0;i<64;i++)if(bits&(1n<<BigInt(i)))set.push(r[7]*64+i+TRACE_ORIGIN);
   text+='<br>Chunk '+r[7]+'   ·   <code>0x'+r[8]+'</code><br>Received PSNs in MASK   '+(set.join(', ')||'none');
  }
  el('details').innerHTML=text;
