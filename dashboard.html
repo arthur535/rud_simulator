@@ -50,7 +50,14 @@ progress{display:block;width:100%;height:4px;appearance:none;border:0;background
 progress::-webkit-progress-bar{background:#e3ebf0}
 progress::-webkit-progress-value{background:#08a38d}
 progress::-moz-progress-bar{background:#08a38d}
-.metrics{align-items:stretch;gap:0;padding:20px 0}
+.metrics{display:grid;grid-template-columns:repeat(6,1fr);gap:0;padding:16px 0}
+.metrics.secondary{border-top:1px solid var(--line);background:#f8fafc}
+.secondary strong{font-size:17px}
+#lossNote,#baseline{display:block;line-height:1.5}
+#baseline{padding:0 20px 14px}
+#data_drops,#ack_drops,#wire_drops{color:#ae382a}
+#extra{color:#975300}
+input:disabled{opacity:.65}
 .metrics div{padding:0 20px;flex:1 1 135px;border-right:1px solid var(--line)}
 .metrics div:last-child{border:0}
 .metrics strong{display:block;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -58,8 +65,8 @@ summary{cursor:pointer;font-weight:600;padding:12px 19px;color:#31516d;border-to
 pre{margin:0;background:#142e43;color:#d6f2f5;overflow:auto;padding:15px 19px;font:13px/1.7 ui-monospace,monospace}
 #error{background:#fff0e6;color:#942d12;padding:10px 15px;margin-bottom:12px;border-radius:6px}
 #error:empty,[hidden]{display:none}
-@media(max-width:940px){.grid{grid-template-columns:1fr 1fr}.settings small{margin:0}.flow{display:none}}
-@media(max-width:620px){.grid{grid-template-columns:1fr}.metrics{row-gap:14px}.buttons{gap:7px}.panel .bar{justify-content:start}#time{margin:0}.settings{gap:12px}}
+@media(max-width:940px){.metrics{grid-template-columns:repeat(3,1fr);row-gap:16px}.grid{grid-template-columns:1fr 1fr}.settings small{margin:0}.flow{display:none}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr;row-gap:14px}.buttons{gap:7px}.panel .bar{justify-content:start}#time{margin:0}.settings{gap:12px}}
 </style>
 <header><div><b class="logo"><i></i><i></i><i></i></b><strong>RUD</strong><span>Packet simulator</span>
 <div class="flow">01 Initiator &nbsp; → DATA &nbsp; / &nbsp; ACK ← &nbsp; 02 Target</div></div></header>
@@ -84,11 +91,27 @@ pre{margin:0;background:#142e43;color:#d6f2f5;overflow:auto;padding:15px 19px;fo
 <a id="capture" target="_blank" rel="noopener" hidden>Open capture ↗</a></div>
 <progress id="progress" value="0" max="1"></progress>
 <div class="metrics">
-<div><small>DATA sent</small><strong id="sent">—</strong></div>
+<div><small>Unique DATA sent</small><strong id="originals">—</strong></div>
+<div><small>DATA dropped</small><strong id="data_drops">—</strong></div>
+<div><small>Ideal DATA sends</small><strong id="ideal">—</strong></div>
+<div><small>Total DATA sent</small><strong id="attempts">—</strong></div>
+<div><small>Retransmissions</small><strong id="retries">—</strong></div>
+<div><small>Extra sends</small><strong id="extra">—</strong></div>
+</div>
+<small id="baseline"></small>
+<div class="metrics secondary">
+<div><small>All packets sent</small><strong id="wire_sent">—</strong></div>
+<div><small>All drops</small><strong id="wire_drops">—</strong></div>
+<div><small>ACKs sent</small><strong id="acks">—</strong></div>
+<div><small>ACKs dropped</small><strong id="ack_drops">—</strong></div>
+<div><small>RETR_REQ sent</small><strong id="requests_sent">—</strong></div>
+<div><small>Requests accepted</small><strong id="valid">—</strong></div>
+</div>
+<div class="metrics secondary">
+<div><small>Originals / planned</small><strong id="sent">—</strong></div>
 <div><small>DATA received</small><strong id="received">—</strong></div>
 <div><small>Outstanding</small><strong id="outstanding">—</strong></div>
-<div><small>RETR_REQ</small><strong id="requests">—</strong></div>
-<div><small>Accepted requests</small><strong id="valid">—</strong></div>
+<div><small>RETR_REQ received</small><strong id="requests">—</strong></div>
 <div><small>Events</small><strong id="events">—</strong></div>
 </div>
 <details id="details" hidden open><summary>Full statistics</summary><pre id="report"></pre></details>
@@ -99,8 +122,9 @@ const $=id=>document.getElementById(id);
 const form=$('form');
 const groups=[
  ['Traffic & initiator', [
-  ['PACKET_COUNT','DATA packets'], ['RX_PACKET_COUNT','Reverse DATA packets'],
-  ['PACKET_SIZE_BYTES','Size (bytes)',1], ['START_PSN','Start PSN'],
+  ['MESSAGE_COUNT','Messages'], ['RX_MESSAGE_COUNT','Reverse messages'],
+  ['MESSAGE_SIZE_BYTES','Message size (bytes)',1],
+  ['PACKET_SIZE_BYTES','Packet size (bytes)',1], ['START_PSN','Start PSN'],
   ['RANDOM_SEED','Random seed',null], ['OUTSTANDING_LIMIT','Outstanding limit',1]]],
  ['Target & feedback', [
   ['MIN_DISTANCE','Min distance'], ['MAX_DISTANCE','Max distance',1],
@@ -108,25 +132,24 @@ const groups=[
   ['ACK_EVERY_N_PACKETS','ACK interval (packets)',1], ['EVENT_LIMIT','Event limit',1]]],
  ['Network', [
   ['LINK_SPEED_GBPS','Link speed (Gbps)',0,'any'],
-  ['DELAY_MODEL','Delay model',null,null,null,['tb','random']],
+  ['DELAY_MODEL','Delay model',null,null,null,['paths','tb']],
   ['MAX_PATH_DELAY_NS','tb: max path delay (0 = auto)'],
   ['DATA_MIN_DELAY_NS','DATA min delay (ns)'], ['DATA_MAX_DELAY_NS','DATA max delay (ns)'],
-  ['ACK_MIN_DELAY_NS','ACK min delay (ns)'], ['ACK_MAX_DELAY_NS','ACK max delay (ns)'],
-  ['DATA_DROP_RATE','DATA drop rate',0,'any',1], ['ACK_DROP_RATE','ACK drop rate',0,'any',1]]],
+  ['ACK_MIN_DELAY_NS','ACK min delay (ns)'], ['ACK_MAX_DELAY_NS','ACK max delay (ns)']]],
  ['Recovery', [
   ['RETRY_TIMEOUT_NS','Retry timeout (ns, 0 off)'], ['RETRY_LIMIT','Retry limit (8 = infinite)'],
   ['PSN_WINDOW','PSN window (0 off)']]],
- ['Messages', [
-  ['OPCODE','Opcode',null,null,null,['raw','send','send_imm','write','write_imm','read','atomic_fadd','atomic_cswap','mix']],
-  ['MESSAGE_PACKETS','Packets per message',1], ['RQ_DEPTH','Receive WRs (0 = unlimited)'],
-  ['RQ_REPOST_NS','Receive repost delay (ns)'], ['MAX_RD_ATOMIC','Atomic table size',1],
-  ['BAD_RKEY_MESSAGE','Bad rkey message (-1 none)',-1]]],
+ ['Packet loss', [
+  ['DATA_DROP_RATE','DATA drop probability',0,'any',1], ['ACK_DROP_RATE','ACK drop probability',0,'any',1]]],
  ['Paths', [
-  ['PATHS','Paths (0 = auto)'], ['BYTES_PER_PATH','Bytes per path (0 = auto)'], ['PATH_SKEW_NS','Delay step per path (ns)']]]
+  ['PATHS','Paths (0 = auto)',0,1,1023], ['BYTES_PER_PATH','Bytes per path (0 = auto)'], ['PATH_SKEW_NS','Delay step per path (ns)']]]
 ];
 for(const [index,[title,fields]] of groups.entries()){
  const section=document.createElement('section');
  section.innerHTML='<h2><span>0'+(index+1)+'</span>'+title+'</h2>';
+ if(title==='Packet loss'){
+  section.insertAdjacentHTML('beforeend','<label>Enable drops<input id="drops" type="checkbox"></label>');
+ }
  for(const [name,label,min=0,step=1,max,kind] of fields){
   const line=document.createElement('label');
   line.textContent=label;line.title=name;
@@ -142,24 +165,51 @@ for(const [index,[title,fields]] of groups.entries()){
     if(min!==null)input.min=min;
     if(max!=null)input.max=max;
    }
-   input.required=!['EVENT_LIMIT','RX_PACKET_COUNT'].includes(name);
+   input.required=!['EVENT_LIMIT','RX_MESSAGE_COUNT'].includes(name);
    if(name==='EVENT_LIMIT')input.placeholder='No limit';
-   if(name==='RX_PACKET_COUNT')input.placeholder='Mirror TX';
+   if(name==='RX_MESSAGE_COUNT')input.placeholder='Mirror TX';
   }
   input.name=name;
   line.append(input);section.append(line);
  }
+ if(title==='Packet loss')section.insertAdjacentHTML('beforeend','<small id="lossNote"></small>');
+ if(index===0){
+  const preview=document.createElement('p');
+  preview.id='packets';preview.style='color:#006e60;font-weight:600;margin-top:10px';
+  section.append(preview);
+ }
  $('groups').append(section);
 }
 function timing(){
- const interval=form.elements.PACKET_SIZE_BYTES.value*8/form.elements.LINK_SPEED_GBPS.value;
- $('timing').textContent=(Number.isFinite(interval)?Number(interval.toFixed(3))+' ns per packet  ·  ':'')+
-   (form.elements.DELAY_MODEL.value==='tb'?(form.elements.REORDERING.checked?'Fixed delay per path':'No delay'):
-   form.elements.REORDERING.checked?'Random min–max delays':'Fixed min delays');
+ const f=form.elements;
+ const size=Number(f.PACKET_SIZE_BYTES.value),bytes=Number(f.MESSAGE_SIZE_BYTES.value);
+ const interval=size*8/f.LINK_SPEED_GBPS.value;
+ const per=Math.ceil(bytes/size);
+ const enabled=$('drops').checked;
+ for(const field of [f.DATA_DROP_RATE,f.ACK_DROP_RATE])field.disabled=!enabled;
+ const percent=field=>Number(field.value).toLocaleString(undefined,{style:'percent',maximumFractionDigits:6});
+ $('lossNote').textContent=enabled?
+   'DATA '+percent(f.DATA_DROP_RATE)+' · ACK '+percent(f.ACK_DROP_RATE)+' per attempt. Enter 0.05 for 5%.':
+   'No packet loss. Enable drops to set probabilities from 0 to 1.';
+ const count=Number(f.MESSAGE_COUNT.value),reverse=Number(f.RX_MESSAGE_COUNT.value||count);
+ const tb=f.DELAY_MODEL.value==='tb';
+ for(const key of ['DATA_MIN_DELAY_NS','DATA_MAX_DELAY_NS','ACK_MIN_DELAY_NS','ACK_MAX_DELAY_NS'])
+  f[key].parentElement.hidden=tb;
+ f.MAX_PATH_DELAY_NS.parentElement.hidden=!tb;
+ $('packets').textContent=!size||!bytes?'Enter positive sizes':
+   per.toLocaleString()+(per===1?' packet':' packets')+'/message · '+((count+reverse)*per).toLocaleString()+' DATA packets';
+ $('timing').textContent=(Number.isFinite(interval)?Number(interval.toFixed(3))+' ns per full packet  ·  ':'')+
+   (f.REORDERING.checked?'Fixed delay per path':tb?'No delay':'Fixed min delays');
 }
+$('drops').oninput=()=>{
+ const f=form.elements;
+ if($('drops').checked&&!Number(f.DATA_DROP_RATE.value)&&!Number(f.ACK_DROP_RATE.value))f.DATA_DROP_RATE.value='0.01';
+};
 form.oninput=timing;
 function settings(){
- return Object.fromEntries([...form.querySelectorAll('input,select')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
+ const values=Object.fromEntries([...form.querySelectorAll('input[name],select[name]')].map(i=>[i.name,i.type==='checkbox'?i.checked:i.value]));
+ if(!$('drops').checked)values.DATA_DROP_RATE=values.ACK_DROP_RATE=0;
+ return values;
 }
 async function api(path,body){
  const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -181,8 +231,10 @@ function display(s){
  $('status').dataset.state=s.status;
  $('status').classList.toggle('warn',!['RUNNING','READY','COMPLETED'].includes(s.status));
  $('progress').value=s.total?s.sent/s.total:0;
- for(const key of ['sent','received','outstanding','requests','valid','events'])
-  $(key).textContent=s[key]?.toLocaleString()??'—';
+ for(const item of document.querySelectorAll('.metrics strong'))item.textContent=s[item.id]?.toLocaleString()??'—';
+ $('baseline').textContent=s.ideal==null?'Ideal and extra sends are calculated after completion.':
+   'For DATA loss alone, '+s.data_drops.toLocaleString()+' retries were needed. Ideal sends = unique DATA + DATA drops. Extra sends = total DATA sent − ideal sends.';
+ if(s.total!=null)$('sent').textContent+=' / '+s.total.toLocaleString();
  $('time').textContent=s.events==null?'':s.time_ns.toLocaleString()+' ns simulated  ·  '+s.elapsed.toFixed(4)+' s execution';
  $('details').hidden=!s.summary;
  $('report').textContent=s.summary||'';
@@ -219,6 +271,7 @@ async function init(){
    if(input.type==='checkbox')input.checked=value;
    else input.value=value??'';
   }
+  $('drops').checked=Number(values.DATA_DROP_RATE)>0||Number(values.ACK_DROP_RATE)>0;
   timing();
   await update('/state');
  }catch(error){$('error').textContent=error.message;}

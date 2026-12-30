@@ -115,7 +115,7 @@ class InitiatorGenerationTests(unittest.TestCase):
         self.assertEqual((a.stale_retr_requests, a.duplicate_retr_requests), (1, 1))
 
     def test_real_network_generation_change(self):
-        s = Simulator(70, low=0, high=0, delays={0: 9000}, ack_low=0, ack_high=0,
+        s = Simulator(70, paths=70, low=0, high=0, delays={0: 9000}, ack_low=0, ack_high=0,
                       capture=True, record=True,
                       policy=Policy(retransmit=False))
         s.step()
@@ -134,7 +134,7 @@ class InitiatorGenerationTests(unittest.TestCase):
         self.assertEqual(s.initiator.last_ack, AckPacket(69, 0, True, 0, (1 << 64) - 1))
         self.assertGreater(s.initiator.current_retr_id, 1)
         first = next(r for r in s.capture.rows if r[9])
-        self.assertEqual(first[10:], ["0", "48", "accepted"])
+        self.assertEqual(first[10:13], ["0", "48", "accepted"])
 
     def test_ack_latency_separates_boundaries(self):
         s = Simulator(1, low=0, high=0, ack_low=100, ack_high=100)

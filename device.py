@@ -97,6 +97,10 @@ class Device:
         self.nak_pending = ""
         # Message layer. workload stays None for a raw PSN stream.
         self.workload = None
+        self.packet_size = self.tail_size = 0
+        self.packets_per_message = 1
+        self.unique_bytes = self.busy_ps = 0
+        self.progress_path = 0
         self.awaiting = {}  # READ / atomic PSNs without a response, in PSN order.
         self.atomic_slots = {}  # PSN -> atomic table index.
         self.peer_ack = start_psn - 1
@@ -172,11 +176,19 @@ class Device:
         return self.current_retr_id % (1 << bits) if bits else self.current_retr_id
 
     def make_packet(self, psn):
+        offset = psn - self.start_psn
         if not self.workload:
-            return DataPacket(wire(psn), self.wire_retr_id())
-        message = self.workload.by_offset[psn - self.start_psn]
+            number, index = divmod(offset, self.packets_per_message)
+            last = index == self.packets_per_message - 1
+            return DataPacket(wire(psn), self.wire_retr_id(), msg=number, last=last,
+                              size_bytes=self.tail_size if last else self.packet_size)
+        message = self.workload.by_offset[offset]
+        last = offset == message.last
+        size = self.tail_size if last else self.packet_size
+        if message.op in ATOMICS:
+            size = min(self.packet_size, 8)
         return DataPacket(wire(psn), self.wire_retr_id(), op=message.op, msg=message.number,
-                          last=psn - self.start_psn == message.last, rsn=message.rsn,
+                          size_bytes=size, last=last, rsn=message.rsn,
                           atomic_idx=self.atomic_slots.get(psn, 0))
 
     def rollback(self):
@@ -275,10 +287,10 @@ class Device:
             merge = request and requested == chunk_id and (p.merge_same or not p.request_mask)
             suppress = request and requested != chunk_id and not p.keep_both
             if not merge and not suppress:
-                self.generate_ack(chunk_id, retr_id=packet.retr_id)
+                self.generate_ack(chunk_id, retr_id=packet.retr_id, path=packet.path)
         if request:
             self.request_triggers.append((packet.psn, packet.retr_id))
-            self.generate_ack(requested, True, retr_id=packet.retr_id)
+            self.generate_ack(requested, True, retr_id=packet.retr_id, path=packet.path)
             if self.debug:
                 print(f"[TARGET] SEND RETR_REQ ID={packet.retr_id} ACK_PSN={self.ack_psn}")
             if p.reset_after_request:
@@ -320,10 +332,12 @@ class Device:
         request = self.update_far_count(distance)
         if self.debug:
             print(f"[TARGET] PSN={psn} ID={packet.retr_id} LAST_ACKED={self.ack_psn} DIST={distance} FAR_COUNT={self.far_count}")
+        if not duplicate:
+            self.unique_bytes += packet.size_bytes
         if packet.op and not duplicate:
             self.arrived[psn] = packet
         if packet.op == "read":
-            self.pending_responses.append(ResponsePacket(packet.psn, packet.retr_id, path=packet.path))
+            self.pending_responses.append(ResponsePacket(packet.psn, packet.retr_id, size_bytes=packet.size_bytes, path=packet.path))
         elif packet.op in ATOMICS and duplicate:
             # Never execute twice: answer from the table, or stay silent until it runs.
             entry = self.atomic_table.get(packet.atomic_idx)
@@ -338,6 +352,7 @@ class Device:
             self.distance_sum += distance
             self.max_distance = max(self.max_distance, distance)
         else:
+            self.progress_path = packet.path
             self.progress_retr_id = packet.retr_id
             self.deliver(self.first_missing, now)
             self.first_missing += 1
@@ -349,13 +364,13 @@ class Device:
         if periodic or request:
             self.feedback(packet, chunk_id, chunk, periodic, request)
         if self.ack_psn - self.advertised >= self.policy.ack_every:
-            self.generate_ack(retr_id=packet.retr_id)
+            self.generate_ack(retr_id=packet.retr_id, path=packet.path)
         elif duplicate and self.policy.retransmit and not self.pending_acks:
             # The sender resends because it missed an ACK: advertise progress again.
             interval = self.policy.duplicate_ack_ns * 1000
             if self.last_duplicate_ack is None or now - self.last_duplicate_ack >= interval:
                 self.last_duplicate_ack = now
-                self.generate_ack(retr_id=packet.retr_id)
+                self.generate_ack(retr_id=packet.retr_id, path=packet.path)
         # AckReq and a completed message each force an ACK.
         if not self.pending_acks and (self.msn != messages_done
                                       or (packet.ack_req and self.policy.ack_request)):
@@ -364,7 +379,7 @@ class Device:
 
     def reject(self, packet, distance, reason):
         self.error = reason
-        self.generate_ack(retr_id=packet.retr_id, nak=reason)
+        self.generate_ack(retr_id=packet.retr_id, nak=reason, path=packet.path)
         return distance
 
     def receiver_not_ready(self, rsn, now):

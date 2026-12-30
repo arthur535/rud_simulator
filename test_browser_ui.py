@@ -25,8 +25,18 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.app.sim.events, expected.events)
         self.assertEqual(self.app.state()["outstanding"], 0)
 
+    def test_message_settings_and_one_path(self):
+        self.app.start(dict(self.app.defaults, MESSAGE_COUNT="3", MESSAGE_SIZE_BYTES="5000",
+                            PACKET_SIZE_BYTES="4096", PATHS="1", REORDERING=True))
+        self.app.advance()
+        state = self.app.state()
+        self.assertEqual(state["status"], "COMPLETED")
+        self.assertEqual((state["sent"], state["total"], state["received"]), (6, 6, 6))
+        self.assertEqual(self.app.sim.b.unique_bytes, 15000)
+        self.assertEqual(self.app.sim.b.out_of_order, 0)
+
     def test_stop_reset_and_restart(self):
-        self.app.start(dict(self.app.defaults, PACKET_COUNT="100000"))
+        self.app.start(dict(self.app.defaults, MESSAGE_COUNT="100000"))
         self.app.advance()
         self.assertTrue(self.app.running)
         with self.assertRaises(ValueError):
@@ -46,6 +56,29 @@ class BrowserTests(unittest.TestCase):
             path = Path(folder) / self.app.state()["capture"]
             self.assertIn("40 packets", path.read_text())
             self.assertEqual(self.app.sim.b.out_of_order, 0)
+
+    def test_repeat_seed_reproduces_packet_trace(self):
+        def run(seed, model):
+            self.app.start(dict(self.app.defaults, MESSAGE_COUNT="256", PATHS="4",
+                                RANDOM_SEED=str(seed), DATA_DROP_RATE="0.1", ACK_DROP_RATE="0.1",
+                                DELAY_MODEL=model, CAPTURE_PACKETS=True))
+            while self.app.running:
+                self.app.advance()
+            state = self.app.state()
+            self.assertEqual(state["status"], "COMPLETED")
+            self.assertGreater(state["data_drops"], 0)
+            self.assertGreater(state["ack_drops"], 0)
+            self.assertIn(f"Seed {seed}", state["summary"])
+            return (Path(folder) / state["capture"]).read_bytes()
+
+        with TemporaryDirectory() as folder, patch("capture.CAPTURE_DIR", Path(folder)):
+            for model in ("paths", "tb"):
+                with self.subTest(model=model):
+                    first = run(42, model)
+                    delays = self.app.sim.path_delays
+                    run(43, model)
+                    self.assertNotEqual(delays, self.app.sim.path_delays)
+                    self.assertEqual(first, run(42, model))
 
     def test_invalid_settings(self):
         for change in [dict(OUTSTANDING_LIMIT="0"), dict(DATA_DROP_RATE="2"),

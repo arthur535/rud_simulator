@@ -1,36 +1,92 @@
 <!doctype html><meta charset="utf-8"><title>RUD packet capture</title>
 <style>
 body{margin:0;background:#f1f5f9;color:#17324b;font:14px system-ui}
-header{background:#12314a;color:white;padding:16px 24px}strong{margin-right:28px;font-size:19px}
+header{background:#12314a;color:white;padding:13px 22px;display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+header strong{font-size:19px}
+header button{margin-left:auto;color:#12314a;font-weight:650}
+#totals{display:flex;gap:14px 28px;flex-wrap:wrap;padding:12px 22px;background:white}
+#totals span{font-size:12px;color:#50697c}
+#totals b{display:block;font-size:19px;color:#12314a;font-variant-numeric:tabular-nums}
+#totals #data_drops,#totals #ack_drops{color:#a53623}
+#baseline{margin:0;padding:0 22px 12px;font-size:13px;color:#355269;background:white}
+dialog{padding:0;border:none;border-radius:10px;color:inherit;width:min(710px,90vw);max-height:80vh}
+dialog::backdrop{background:#112b4280}
+dialog header{position:sticky;top:0}
+dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0;font:13px/1.5 monospace}
+dt,dd{margin:0;padding:8px 16px;border-bottom:1px solid #dbe5ef;overflow-wrap:anywhere}
+dt{color:#44617a;background:#f3f7fa}dd{font-weight:600}
+#requests{font-weight:650;background:#fff2ce;color:#7d3b00;border-color:#d0a351}
+#requests[aria-pressed=true]{background:#823e00;color:white}
+tr.request{background:#fff2ce}
+tr.request td:nth-child(2){color:#fff;background:#994300;font-weight:bold}
+tr.retry td:nth-child(2){box-shadow:inset 4px 0 #8965be;font-weight:bold}
 nav,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 22px}
 input,button,select{border:1px solid #bbcad8;border-radius:5px;padding:7px;background:white;color:inherit}
 input{width:125px}button,tr{cursor:pointer}button:disabled{opacity:.4}
 section{overflow:auto;height:51vh;overflow-anchor:none}
-table{width:100%;min-width:1260px;table-layout:fixed;border-spacing:0;white-space:nowrap;font:13px monospace}
-th:first-child{width:12ch}th:nth-child(5){width:20ch}th:nth-child(6),th:nth-child(8){width:10ch}
-th:last-child{width:51ch}
+table{width:100%;min-width:1390px;table-layout:fixed;border-spacing:0;white-space:nowrap;font:13px monospace}
+th:first-child{width:10ch}th:nth-child(2){width:17ch}th:nth-child(6){width:12ch}
+th:nth-child(7),th:nth-child(8),th:nth-child(9),th:nth-child(11){width:10ch}
+th:nth-child(10){width:15ch}th:last-child{width:38ch}
 th,td{box-sizing:border-box;height:28px;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid #e8edf2}
 .spacer td{height:0;padding:0;border:0}
 th,td{text-align:left;padding:6px 7px}th{position:sticky;top:0;background:#dbe5ef}
 tr{background:white}tr.ack{background:#e0f5ef}tr.drop{background:#ffe3df}
 tr:hover,tr.selected{background:#205999;color:white}article{margin:0 22px 16px;background:white;border-left:4px solid #138371;padding:14px;line-height:1.8;overflow-wrap:anywhere}
 </style>
-<header><strong>RUD / Packet capture</strong> TRACE_TITLE</header>
+<header><strong>RUD / Packet capture</strong> TRACE_TITLE<button id="parameters">Run parameters</button></header>
+<dialog id="settings" aria-labelledby="settingsTitle">
+<header><strong id="settingsTitle">Run parameters</strong><button id="close">Close</button></header>
+<dl id="values"></dl>
+</dialog>
+<div id="totals">
+<span>Unique DATA sent<b id="originals"></b></span><span>DATA dropped<b id="data_drops"></b></span>
+<span>Ideal DATA sends<b id="ideal"></b></span><span>Total DATA sent<b id="attempts"></b></span>
+<span>Retransmissions<b id="retries"></b></span><span>Extra sends<b id="extra"></b></span>
+<span>ACKs sent<b id="acks"></b></span><span>ACKs dropped<b id="ack_drops"></b></span>
+<span>All packets sent<b id="wire_sent"></b></span><span>All drops<b id="wire_drops"></b></span>
+</div>
+<p id="baseline"></p>
 <nav>
+<button id="requests" aria-pressed="false">RETR_REQ</button>
 <select id="dir"><option value="">Both directions</option><option value="TX">TX · Device 1 → Device 2</option><option value="RX">RX · Device 2 → Device 1</option></select>
-<select id="kind"><option value="">All packets</option><option>DATA</option><option>ACK</option><option>RESP</option><option>MASK</option><option>RETR_REQ</option><option>Dropped</option></select>
+<select id="kind"><option value="">All packets</option><option>DATA</option><option>Retransmitted DATA</option><option>ACK</option><option>RESP</option><option>MASK</option><option>RETR_REQ</option><option>Dropped</option></select>
 <input id="psn" placeholder="PSN / ACK_PSN">
+<input id="route" placeholder="Path ID" aria-label="Path ID">
+<input id="message" placeholder="Message ID" aria-label="Message ID">
 <input id="retr" placeholder="retrID" aria-label="retrID">
 <label>In flight at <input id="time" type="number" min="0" step=".001" placeholder="time in ns"></label>
 <select id="sort"><option>Send order</option><option>Arrival order</option><option>Data arrival · ACK send</option></select>
 <button id="clear">Clear filters</button>
 </nav>
-<section id="list" tabindex="0" aria-label="Captured packets"><table><thead><tr><th>No.</th><th>Sent ns</th><th>Arrived ns</th><th>Delay ns</th><th>Path</th><th>Type</th><th>PSN / ACK_PSN</th><th>retrID</th><th>Feedback</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section id="list" tabindex="0" aria-label="Captured packets"><table><thead><tr><th>No.</th><th>Packet</th><th>Sent ns</th><th>Arrived ns</th><th>Delay ns</th><th>Direction</th><th>Path ID</th><th>Msg ID</th><th>Bytes</th><th>PSN / ACK_PSN</th><th>retrID</th><th>Feedback</th></tr></thead><tbody id="rows"></tbody></table></section>
 <footer><span id="info"></span></footer>
 <article id="details"></article>
 <script>
+const stats=TRACE_STATS;
+const parameters=TRACE_PARAMETERS;
 const packets=TRACE_ROWS;
 const el=id=>document.getElementById(id), ns=t=>(t/1000).toFixed(3);
+for(const item of document.querySelectorAll('#totals b'))item.textContent=stats[item.id]?.toLocaleString()??'—';
+el('baseline').textContent=stats.ideal==null?'Partial run · ideal and extra sends are available after completion.':
+ 'For DATA loss alone, '+stats.data_drops.toLocaleString()+' retries were needed. Ideal sends = unique DATA + DATA drops. Extra sends = total DATA sent − ideal sends.';
+el('parameters').onclick=()=>{
+ if(!el('values').childElementCount){
+  for(const [key,value] of Object.entries(parameters)){
+   const name=document.createElement('dt'),data=document.createElement('dd');
+   name.textContent=key;
+   data.textContent=Array.isArray(value)?value.map((v,i)=>'Path '+i+' = '+v+' ns').join(' · '):JSON.stringify(value);
+   el('values').append(name,data);
+  }
+ }
+ el('settings').showModal();
+};
+el('close').onclick=()=>el('settings').close();
+el('requests').textContent='RETR_REQ · '+stats.requests_sent.toLocaleString();
+el('requests').onclick=()=>{
+ el('kind').value=el('kind').value==='RETR_REQ'?'':'RETR_REQ';
+ filter();
+};
 const list=el('list'), rows=el('rows');
 const rowHeight=list.querySelector('thead').offsetHeight;
 let filtered=packets, selected=null, lastStart=-1, lastEnd=-1;
@@ -39,10 +95,12 @@ function sortKey(r){
 }
 function filter(){
  const dir=el('dir').value,k=el('kind').value,p=el('psn').value.trim(),t=el('time').value;
- const retr=el('retr').value.trim();
+ const retr=el('retr').value.trim(),route=el('route').value.trim(),msg=el('message').value.trim();
  const at=Math.round(Number(t)*1000);
+ el('requests').setAttribute('aria-pressed',String(k==='RETR_REQ'));
  filtered=packets.filter(r=>(!dir||r[1]===dir)&&(!p||r[6]===p)&&(!retr||r[10]===retr)&&
-  (!k||r[5]===k||(k==='MASK'&&r[7]!=null)||(k==='RETR_REQ'&&r[9])||(k==='Dropped'&&r[3]==null))&&
+  (!route||String(r[13])===route)&&(!msg||String(r[14])===msg)&&
+  (!k||r[5]===k||(k==='Retransmitted DATA'&&r[16])||(k==='MASK'&&r[7]!=null)||(k==='RETR_REQ'&&r[9])||(k==='Dropped'&&r[3]==null))&&
   (!t||(at<=TRACE_END&&r[3]!=null&&r[2]<=at&&(r[4]==null||at<r[3]))));
  const mode=el('sort').selectedIndex;
  if(mode===1) filtered.sort((a,b)=>(a[4]??Infinity)-(b[4]??Infinity));
@@ -55,6 +113,9 @@ function inspect(row,r){
  for(const tr of rows.children)tr.classList.toggle('selected',tr===row);
  let text='#'+r[0]+'   '+r[1]+'   '+r[5]+'   '+(r[5]==='ACK'?'ACK_PSN':'PSN')+' = '+r[6]+
   '   ·   retrID = '+r[10]+'   ·   sent '+ns(r[2])+' ns   ·   '+(r[3]==null?'Dropped':r[4]==null?'Pending until '+ns(r[3])+' ns':'Arrival event '+r[4]+' at '+ns(r[3])+' ns');
+ text+='   ·   Path '+r[13];
+ if(r[16])text+='   ·   Retransmission';
+ if(r[14]!=null)text+='   ·   Message '+r[14]+'   ·   '+r[15]+' bytes';
  if(r[5]==='ACK'){
   text+=r[6]==='-1'?'   ·   No cumulative ACK yet':'   ·   Inclusive ACK';
   text+='<br>MASK_VALID = '+Number(r[7]!=null)+'   ·   RETR_REQ = '+Number(r[9]);
@@ -81,7 +142,7 @@ function spacer(height){
  const tr=rows.insertRow(),cell=tr.insertCell();
  tr.className='spacer';
  tr.setAttribute('aria-hidden','true');
- cell.colSpan=9;
+ cell.colSpan=list.querySelectorAll('th').length;
  cell.style.height=height+'px';
 }
 function render(){
@@ -107,11 +168,14 @@ function render(){
  for(let i=start;i<end;i++){
   const r=filtered[i],tr=rows.insertRow();
   tr.className=r[3]==null?'drop':r[5]==='ACK'?'ack':'';
+  if(r[9])tr.classList.add('request');
+  if(r[16])tr.classList.add('retry');
   if(r===selected)tr.classList.add('selected');
   const arrival=r[3]==null?'Dropped':r[4]==null?'Pending':ns(r[3]);
-  const feedback=r[7]==null?'':(r[9]?'RETR_REQ '+(r[12]||'')+' · ':'')+'MASK '+r[7]+'  0x'+r[8];
-  const values=[r[0],ns(r[2]),arrival,r[4]==null?'—':ns(r[3]-r[2]),
-                r[1]==='TX'?'Device 1 → Device 2':'Device 2 → Device 1',r[5],r[6],r[10],feedback];
+  const kind=r[9]?'ACK · RETR_REQ':r[16]?'DATA · retry':r[5];
+  const feedback=[r[12],r[7]==null?'':'MASK '+r[7]+'  0x'+r[8]].filter(Boolean).join(' · ');
+  const values=[r[0],kind,ns(r[2]),arrival,r[4]==null?'—':ns(r[3]-r[2]),
+                r[1]==='TX'?'TX 1 → 2':'RX 2 → 1',r[13],r[14]??'—',r[15]||'—',r[6],r[10],feedback];
   for(const value of values){
    const cell=tr.insertCell();
    cell.textContent=value;

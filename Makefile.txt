@@ -5,37 +5,31 @@ OPEN ?= open
 
 # Unspecified options inherit config.py defaults.
 OPTIONS = $(if $(COUNT),--count $(COUNT)) $(if $(RX_COUNT),--rx-count $(RX_COUNT)) \
+          $(if $(MESSAGES),--messages $(MESSAGES)) $(if $(MESSAGE_SIZE),--message-size $(MESSAGE_SIZE)) \
+          $(if $(PACKET_SIZE),--packet-size $(PACKET_SIZE)) $(if $(PATHS),--paths $(PATHS)) \
           $(if $(LIMIT),--outstanding-limit $(LIMIT)) $(ARGS)
 SIM = $(PYTHON) $(SIM_DIR)main.py
 
-.PHONY: help gui web replay run ordered reordered capture inspect open clean test
+.PHONY: help web run ordered reordered capture inspect open clean test
 
 help:
 	@printf '%s\n' 'RUD simulator' \
 	  '  make web         Open the local browser dashboard' \
-	  '  make gui         Open the desktop dashboard' \
-	  '  make replay      Open the dashboard with replay enabled' \
 	  '  make run         Run headlessly using config.py defaults' \
 	  '  make ordered     Run headlessly with fixed delays' \
-	  '  make reordered   Run headlessly with random delays' \
+	  '  make reordered   Run with fixed per-path delays' \
 	  '  make capture     Run headlessly and save an HTML packet capture' \
 	  '  make inspect     Capture and open the result in your browser' \
 	  '  make open        Open the latest saved capture' \
 	  '  make clean       Delete all timestamped run captures, including the latest' \
 	  '  make test        Run the unit tests' \
 	  '' 'Examples' \
-	  '  make run COUNT=10000 LIMIT=8' \
-	  '  make inspect COUNT=500 ARGS=--no-reordering' \
-	  '  make replay COUNT=100 RX_COUNT=0'
+	  '  make run MESSAGES=20 MESSAGE_SIZE=5000 PACKET_SIZE=4096 PATHS=4' \
+	  '  make inspect MESSAGES=125 ARGS=--no-reordering' \
+	  '  make web MESSAGES=25 PATHS=1'
 
 web:
 	$(SIM) --web $(OPTIONS)
-
-gui:
-	$(SIM) --ui $(OPTIONS)
-
-replay:
-	$(SIM) --visualize $(OPTIONS)
 
 run:
 	$(SIM) --headless $(OPTIONS)

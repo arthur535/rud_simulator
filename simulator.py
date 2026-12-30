@@ -30,13 +30,15 @@ POLICY_FIELDS = dict(
     PROCESS_ACK_ON_IGNORED_REQUEST="process_ack_on_ignored_request",
     RQ_DEPTH="rq_depth", RQ_REPOST_NS="rq_repost_ns", MAX_RD_ATOMIC="max_rd_atomic")
 SIM_FIELDS = dict(
-    PACKET_COUNT="count", RX_PACKET_COUNT="rx_count", PACKET_SIZE_BYTES="size", START_PSN="start",
+    MESSAGE_COUNT="message_count", RX_MESSAGE_COUNT="rx_message_count",
+    MESSAGE_SIZE_BYTES="message_size_bytes", PACKET_SIZE_BYTES="size", START_PSN="start",
     RANDOM_SEED="seed", OUTSTANDING_LIMIT="outstanding_limit", LINK_SPEED_GBPS="speed",
     DATA_MIN_DELAY_NS="low", DATA_MAX_DELAY_NS="high", ACK_MIN_DELAY_NS="ack_low",
     ACK_MAX_DELAY_NS="ack_high", DATA_DROP_RATE="data_drop", ACK_DROP_RATE="ack_drop",
-    EVENT_LIMIT="event_limit", OPCODE="opcode", MESSAGE_PACKETS="message_packets",
+    EVENT_LIMIT="event_limit", OPCODE="opcode",
     BAD_RKEY_MESSAGE="bad_rkey_message", PATHS="paths", BYTES_PER_PATH="bytes_per_path",
     PATH_SKEW_NS="path_skew_ns", DELAY_MODEL="delay_model", MAX_PATH_DELAY_NS="max_path_delay")
+LEGACY_FIELDS = dict(PACKET_COUNT="count", RX_PACKET_COUNT="rx_count", MESSAGE_PACKETS="message_packets")
 TEXT_FIELDS = ("OPCODE", "DELAY_MODEL")
 
 
@@ -44,7 +46,7 @@ def convert(key, value):
     raw = str(value).strip()
     if key in TEXT_FIELDS:
         return raw
-    if key in ("RX_PACKET_COUNT", "EVENT_LIMIT") and raw.lower() in ("none", ""):
+    if key in ("RX_PACKET_COUNT", "RX_MESSAGE_COUNT", "EVENT_LIMIT") and raw.lower() in ("none", ""):
         return None
     if isinstance(value, bool):
         return value
@@ -59,12 +61,39 @@ def from_fields(fields, **options):
     values = {key: convert(key, value) for key, value in fields.items()}
     policy = Policy(**{POLICY_FIELDS[k]: v for k, v in values.items() if k in POLICY_FIELDS})
     arguments = {SIM_FIELDS[k]: v for k, v in values.items() if k in SIM_FIELDS}
+    arguments.update({LEGACY_FIELDS[k]: v for k, v in values.items() if k in LEGACY_FIELDS})
     arguments.update(options)
     return Simulator(policy=policy, **arguments)
 
 
+def capture_parameters(args):
+    """Snapshot constructor inputs before packetization and automatic path selection."""
+    values = {key: args[name] for key, name in SIM_FIELDS.items()}
+    values.update({key: getattr(args["policy"], name) for key, name in POLICY_FIELDS.items()})
+    values.update(REORDERING=args["reordering"], DEBUG_LOGGING=args["debug"],
+                  CAPTURE_PACKETS=True, SAVE_EVENT_HISTORY=args["record"])
+    if args["record"]:
+        values.update(EVENT_START=args["begin"], EVENT_STOP=args["end"])
+    if args["count"] is not None:
+        values["PACKET_COUNT"] = args["count"]
+        values.pop("MESSAGE_COUNT")
+        values.pop("MESSAGE_SIZE_BYTES")
+    if args["rx_count"]:
+        values["RX_PACKET_COUNT"] = args["rx_count"]
+        values.pop("RX_MESSAGE_COUNT")
+    if args["message_packets"] is not None:
+        values["MESSAGE_PACKETS"] = args["message_packets"]
+    if args["opcode"] == "raw":
+        for key in ("OPCODE", "RQ_DEPTH", "RQ_REPOST_NS", "MAX_RD_ATOMIC", "BAD_RKEY_MESSAGE"):
+            values.pop(key)
+    for name in ("delays", "rx_delays"):
+        if args[name]:
+            values[name.upper()] = dict(args[name])
+    return values
+
+
 class Simulator:
-    def __init__(self, count=config.PACKET_COUNT, rx_count=config.RX_PACKET_COUNT,
+    def __init__(self, count=None, rx_count=0,
                  start=config.START_PSN, speed=config.LINK_SPEED_GBPS,
                  size=config.PACKET_SIZE_BYTES, low=config.DATA_MIN_DELAY_NS,
                  high=config.DATA_MAX_DELAY_NS, seed=config.RANDOM_SEED,
@@ -75,16 +104,17 @@ class Simulator:
                  outstanding_limit=config.OUTSTANDING_LIMIT, data_drop=config.DATA_DROP_RATE,
                  event_limit=config.EVENT_LIMIT, reordering=config.REORDERING,
                  capture=config.CAPTURE_PACKETS, opcode=config.OPCODE,
-                 message_packets=config.MESSAGE_PACKETS, bad_rkey_message=config.BAD_RKEY_MESSAGE,
+                 message_packets=None, bad_rkey_message=config.BAD_RKEY_MESSAGE,
                  paths=config.PATHS, bytes_per_path=config.BYTES_PER_PATH,
                  path_skew_ns=config.PATH_SKEW_NS, delay_model=config.DELAY_MODEL,
-                 max_path_delay=config.MAX_PATH_DELAY_NS):
+                 max_path_delay=config.MAX_PATH_DELAY_NS, message_count=config.MESSAGE_COUNT,
+                 message_size_bytes=config.MESSAGE_SIZE_BYTES, rx_message_count=config.RX_MESSAGE_COUNT):
         self.reordering = reordering
         self.last_due = {"TX": 0, "RX": 0}
         self.capture = None
         if capture:
             from capture import Capture
-            self.capture = Capture()
+            self.capture = Capture(capture_parameters(locals()))
         if type(outstanding_limit) is not int or outstanding_limit < 1:
             raise ValueError("Outstanding limit must be a positive integer")
         if event_limit is not None and (type(event_limit) is not int or event_limit < 1):
@@ -94,70 +124,102 @@ class Simulator:
         if not 0 <= data_drop <= 1:
             raise ValueError("DATA loss probability must be between 0 and 1")
         if end is not None and type(end) is not int:
-            raise ValueError("Replay end must be an integer or None")
+            raise ValueError("Event history end must be an integer or None")
         self.event_limit = event_limit
         self.events = self.elapsed = 0
         self.status = "RUNNING"
+        self.seed = seed
         self.size, self.speed = size, speed
         self.latency_sum = self.delivered = self.max_latency = 0
-        if rx_count is None:
-            rx_count = count
-        if any(type(n) is not int or n < 0 for n in (count, rx_count, start, begin, low, high)):
+        if any(type(n) is not int or n < 0 for n in (start, begin, low, high)):
             raise ValueError("Counts, PSNs, event indices and delays must be nonnegative integers")
         if speed <= 0 or size <= 0 or (end is not None and end <= begin):
             raise ValueError("Check link speed, packet size and event range")
+        if type(message_size_bytes) is not int or message_size_bytes < 1:
+            raise ValueError("Message size must be a positive integer in bytes")
+        if rx_message_count is None:
+            rx_message_count = message_count
+        if rx_count is None:
+            rx_count = count
+            rx_message_count = message_count
+        for n in (message_count, rx_message_count, count, rx_count):
+            if n is not None and (type(n) is not int or n < 0):
+                raise ValueError("Message and packet counts must be nonnegative integers")
+        if message_count is None:
+            raise ValueError("Missing message count")
+        self.message_size_bytes = message_size_bytes
+        self.packets_per_message = (message_size_bytes + size - 1) // size
         self.packet_ps = round(size * 8000 / speed)
         if self.packet_ps < 1:
             raise ValueError("Serialization time below picosecond resolution")
         self.a = Device(start, policy, debug, outstanding_limit, initiator=True)
         self.b = Device(start, policy, debug, outstanding_limit, initiator=False)
         self.initiator, self.target = self.a, self.b
-        self.ack_paths = {name: AckNetwork(seed + i, ack_low, ack_high, ack_drop, reordering)
-                          for i, name in enumerate(("TX", "RX"), 2)}
-        self.data_time_ps = 0
-        self.channels = {
-            "TX": (self.a, self.b, Network(seed, low, high, delays, data_drop, reordering), count),
-            "RX": (self.b, self.a, Network(seed + 1, low, high, rx_delays, data_drop, reordering), rx_count),
-        }
-        if delay_model not in ("tb", "random"):
-            raise ValueError("DELAY_MODEL must be tb or random")
-        if any(type(n) is not int or n < 0 for n in (paths, bytes_per_path, max_path_delay)):
-            raise ValueError("Path count, bytes per path and delay must be nonnegative integers")
-        # As in the testbench, everything travelling one way shares that side's table,
-        # so ACKs use a different table from the DATA they acknowledge.
-        self.path_delays = {}
-        if delay_model == "tb":
-            packets = max(count, rx_count)
-            retry = self.a.policy.retry_timeout_ns
-            delay_random = Random(seed + 5)
-            table, per_path = tb_delays.build(delay_random, packets, size, retry,
-                                              paths, bytes_per_path, max_path_delay)
-            paths, bytes_per_path = len(table), per_path
-            for name in ("TX", "RX"):
-                self.path_delays[name] = table
-                self.channels[name][2].path_delays = table
-                self.ack_paths[name].path_delays = table
-                # The peer draws its own delays over the same spray layout.
-                table = tb_delays.build(delay_random, packets, size, retry,
-                                        paths, bytes_per_path, max_path_delay)[0]
-        paths, bytes_per_path = paths or 1, bytes_per_path or 4096
-        if type(path_skew_ns) is not int or path_skew_ns < 0:
-            raise ValueError("Check path skew")
-        self.path_skew = path_skew_ns * 1000
-        self.selectors = {name: PathSelector(paths, bytes_per_path) for name in ("TX", "RX")}
         self.opcode = opcode
-        for source, target, total in ((self.a, self.b, count), (self.b, self.a, rx_count)):
-            if opcode != "raw" and total:
-                source.workload = Workload(total, message_packets, opcode, seed)
-                target.bad_rkey_message = bad_rkey_message
+        self.message_counts = {}
+
+        def configure(name, source, target, messages, packet_limit):
+            # Explicit packet budgets keep historical CLI and Python runs reproducible.
+            legacy = packet_limit is not None
+            per_message = (4 if message_packets is None else message_packets) if legacy else self.packets_per_message
+            if type(per_message) is not int or per_message < 1:
+                raise ValueError("Packets per message must be positive")
+            source.packets_per_message = per_message
+            source.packet_size = size
+            source.tail_size = size if legacy else (message_size_bytes % size or size)
+            if opcode == "raw":
+                total = packet_limit if legacy else messages * per_message
+                self.message_counts[name] = (total + per_message - 1) // per_message
+            else:
+                workload = Workload(packet_limit, per_message, opcode, seed,
+                                    message_count=None if legacy else messages)
+                total = len(workload.by_offset)
+                self.message_counts[name] = len(workload.messages)
+                if total:
+                    source.workload = workload
+                    target.bad_rkey_message = bad_rkey_message
+            return total
+
+        count = configure("TX", self.a, self.b, message_count, count)
+        rx_count = configure("RX", self.b, self.a, rx_message_count, rx_count or None)
+        self.data_time_ps = 0
+        if delay_model not in ("paths", "random", "tb"):
+            raise ValueError("DELAY_MODEL must be paths or tb")
+        if any(type(n) is not int or n < 0 for n in (paths, bytes_per_path, max_path_delay, path_skew_ns)):
+            raise ValueError("Path settings must be nonnegative integers")
+        if paths > 1023:
+            raise ValueError("At most 1023 paths are supported")
+        tables = {}
+        if delay_model == "tb":
+            rng = Random(seed + 5)
+            for name in ("TX", "RX"):
+                table, bytes_per_path = tb_delays.build(rng, max(count, rx_count), size,
+                    policy.retry_timeout_ns, paths, bytes_per_path, max_path_delay)
+                paths = len(table)
+                tables[name] = table if reordering else [0] * paths
+        paths = paths or 1
+        # A one-byte threshold rotates on every packet, including short tails.
+        self.selectors = {name: PathSelector(paths, bytes_per_path or 1) for name in ("TX", "RX")}
+        self.channels, self.ack_paths, self.path_delays = {}, {}, {}
+        for i, (name, source, target, total, overrides) in enumerate((
+                ("TX", self.a, self.b, count, delays), ("RX", self.b, self.a, rx_count, rx_delays))):
+            data = Network(seed + i, low, high, overrides, data_drop, reordering, paths)
+            ack = AckNetwork(seed + i + 2, ack_low, ack_high, ack_drop, reordering, paths)
+            if name in tables:
+                data.path_delays = ack.path_delays = tables[name]
+            if reordering and path_skew_ns:
+                data.path_delays = [delay + i * path_skew_ns for i, delay in enumerate(data.path_delays)]
+            self.path_delays[name] = data.path_delays
+            self.channels[name] = (source, target, data, total)
+            self.ack_paths[name] = ack
+        self.route_due = {}
         self.response_slot = {"TX": 0, "RX": 0}
-        self.responses = 0
+        self.responses = self.data_drops = 0
         self.time_ps = 0
         self.queue = []
         self.ids = counter()
         self.debug = debug
         self.history = []
-        self.initial_flight = {}
         self.begin, self.end = begin, end
         self.record = record
         self.index = 0
@@ -166,17 +228,43 @@ class Simulator:
                 source.send_queued = True
                 self.schedule(0, PACKET_SEND, name)
 
+    def traffic_stats(self):
+        """Count attempts on the wire, including lost originals and lost retries."""
+        originals = self.a.sent + self.b.sent
+        retries = self.a.retransmitted + self.b.retransmitted
+        attempts = originals + retries
+        acks = self.a.acks_generated + self.b.acks_generated
+        ack_drops = self.a.acks_dropped + self.b.acks_dropped
+        # Responses use the DATA network but do not belong in the DATA retry budget.
+        response_drops = sum(net.dropped for _, _, net, _ in self.channels.values()) - self.data_drops
+        complete = self.status == "COMPLETED"
+        return dict(originals=originals, data_drops=self.data_drops, attempts=attempts,
+                    retries=retries, ideal=originals + self.data_drops if complete else None,
+                    extra=retries - self.data_drops if complete else None,
+                    acks=acks, ack_drops=ack_drops, responses=self.responses,
+                    response_drops=response_drops, requests_sent=self.a.requests + self.b.requests,
+                    wire_sent=attempts + acks + self.responses,
+                    wire_drops=self.data_drops + ack_drops + response_drops)
+
+    def serialization_ps(self, size):
+        return self.packet_ps if size == self.size else max(1, round(size * 8000 / self.speed))
+
     def schedule(self, time, kind, name, packet=None, sent=None):
         heappush(self.queue, (time, next(self.ids), kind, name, packet, sent))
 
-    def transmit(self, name, packet, due, kind, trigger_psn=None):
+    def transmit(self, name, packet, due, kind, trigger_psn=None, *, sent=None, retry=False):
+        if sent is None:
+            sent = self.time_ps
         if due is not None:
             if not self.reordering:
                 # Both packet types share a FIFO per physical direction.
                 due = self.last_due[name] = max(due, self.last_due[name])
-            self.schedule(due, kind, name, packet, self.time_ps)
+            else:
+                route = (name, packet.path)
+                due = self.route_due[route] = max(due, self.route_due.get(route, 0))
+            self.schedule(due, kind, name, packet, sent)
         if self.capture:
-            self.capture.send(name, packet, self.time_ps, due, trigger_psn)
+            self.capture.send(name, packet, sent, due, trigger_psn, retry)
         return due
 
     def send_acks(self, data_direction, trigger_psn=None):
@@ -198,11 +286,9 @@ class Simulator:
         network = self.channels[reverse][2]
         for response in target.pending_responses:
             start = max(self.time_ps, self.response_slot[reverse])
-            self.response_slot[reverse] = start + self.packet_ps
+            self.response_slot[reverse] = start + self.serialization_ps(response.size_bytes or self.size)
             due = network.arrival(response, start)
-            if due is not None:
-                due += response.path * self.path_skew
-            self.transmit(reverse, response, due, RESPONSE_ARRIVAL)
+            self.transmit(reverse, response, due, RESPONSE_ARRIVAL, sent=start)
             self.responses += 1
         target.pending_responses.clear()
 
@@ -275,13 +361,6 @@ class Simulator:
             return
         if not self.queue:
             return
-        if self.record and self.index == self.begin:
-            self.initial_stats = {key: (src.sent, dst.received, dst.ack_psn)
-                                  for key, (src, dst, _, _) in self.channels.items()}
-            # One checkpoint for packets already in flight at the replay boundary.
-            self.initial_flight = {(name, p.psn): (sent, due, p.retr_id)
-                                   for due, _, kind, name, p, sent in self.queue
-                                   if kind == PACKET_ARRIVAL}
         now, _, kind, name, packet, sent = heappop(self.queue)
         self.time_ps = now
         self.events += 1
@@ -312,18 +391,21 @@ class Simulator:
             source.send_queued = False
             if not source.can_send(limit):
                 return
-            path = self.selectors[name].pick(self.size)
+            originals = source.sent
             packet = source.send(now)
+            path = self.selectors[name].pick(packet.size_bytes)
             ack_req = source.policy.ack_request and not source.can_send(limit)
             if path or ack_req:
                 packet = replace(packet, path=path, ack_req=ack_req)
             due = network.arrival(packet, now)
-            if due is not None:
-                due += path * self.path_skew
-            due = self.transmit(name, packet, due, PACKET_ARRIVAL)
-            if due is None and self.debug:
-                print(now, name, "DATA_DROP", packet)
-            source.next_slot = now + self.packet_ps
+            due = self.transmit(name, packet, due, PACKET_ARRIVAL, retry=source.sent == originals)
+            if due is None:
+                self.data_drops += 1
+                if self.debug:
+                    print(now, name, "DATA_DROP", packet)
+            duration = self.serialization_ps(packet.size_bytes)
+            source.busy_ps += duration
+            source.next_slot = now + duration
             self.arm_timer(name)
             if source.can_send(limit):
                 source.send_queued = True
@@ -357,7 +439,7 @@ class Simulator:
         # Flush only previously unadvertised progress, never retry a lost ACK.
         for name, (_, target, _, _) in self.channels.items():
             if target.policy.idle_flush and not target.error and target.ack_psn > target.advertised:
-                target.generate_ack(retr_id=target.progress_retr_id)
+                target.generate_ack(retr_id=target.progress_retr_id, path=target.progress_path)
                 self.send_acks(name)
         if self.only_timers() and all(src.timer_deadline is None for src, _, _, _ in self.channels.values()):
             self.queue.clear()

@@ -2,8 +2,9 @@
 # 960 outstanding, and the C-model reset values derived from them. MTU 4096.
 
 # General
-PACKET_COUNT = 2048
-RX_PACKET_COUNT = 0  # Device 2 returns ACKs only. None enables mirrored DATA.
+MESSAGE_COUNT = 512
+RX_MESSAGE_COUNT = 0  # None mirrors forward messages.
+MESSAGE_SIZE_BYTES = 16384
 PACKET_SIZE_BYTES = 4096
 START_PSN = 0
 RANDOM_SEED = 42
@@ -21,10 +22,10 @@ ACK_EVERY_N_PACKETS = 128
 
 # Network
 # "tb": like the testbench, each path has one fixed delay for DATA and ACKs.
-# "random": every packet draws its own delay from the MIN..MAX values below.
-DELAY_MODEL = "tb"
+# "paths": draw a fixed delay per path and direction from each MIN..MAX range.
+DELAY_MODEL = "paths"
 MAX_PATH_DELAY_NS = 0  # tb only. 0 picks it as the tests do, at most 5000.
-REORDERING = True  # Off: tb has no delay, random uses a fixed MIN.
+REORDERING = True  # Off: tb has no delay, paths uses a fixed MIN.
 LINK_SPEED_GBPS = 400
 DATA_MIN_DELAY_NS = 50
 DATA_MAX_DELAY_NS = 5050
@@ -35,13 +36,11 @@ ACK_DROP_RATE = 0.0
 
 # Simulation
 CAPTURE_PACKETS = False  # headless default
-VISUALIZATION = False
 DEBUG_LOGGING = False
 SAVE_EVENT_HISTORY = False
 EVENT_LIMIT = None
 EVENT_START = 0
 EVENT_STOP = 2000
-ANIMATION_SPEED = 1.0
 
 # Retransmission
 RETRANSMISSION = True  # Resend unacknowledged PSNs on RETR_REQ or retry timeout.
@@ -61,24 +60,24 @@ IGNORED_REQUEST_KEEPS_MASK = True
 
 # Messages. "raw" is a bare PSN stream without completions.
 OPCODE = "raw"  # raw, send, send_imm, write, write_imm, read, atomic_fadd, atomic_cswap, mix
-MESSAGE_PACKETS = 4
 RQ_DEPTH = 0  # Posted receive WRs. 0 is unlimited.
 RQ_REPOST_NS = 0  # Delay before the application reposts a consumed receive WR.
 MAX_RD_ATOMIC = 16  # Atomic response table size.
 BAD_RKEY_MESSAGE = -1  # Message number that carries a wrong rkey. -1 is none.
 
 # Multipath
-PATHS = 0  # 0 is picked as the tests do (tb), or 1 (random).
-BYTES_PER_PATH = 0  # 0 is picked as the tests do (tb), or 4096 (random).
+PATHS = 4  # 1 gives a single ordered path.
+BYTES_PER_PATH = 0  # 0 rotates after each packet (automatic in tb).
 PATH_SKEW_NS = 0  # Path N adds N times this delay.
 
 # Named settings bundles. The defaults above match our kiwi board.
 # "classic" is the simulator's original small-threshold setup.
 PROFILES = {
     "classic": dict(
-        DELAY_MODEL="random",
-        PATHS=1,
-        BYTES_PER_PATH=4096,
+        DELAY_MODEL="paths",
+        PATHS=8,
+        BYTES_PER_PATH=0,
+        MESSAGE_SIZE_BYTES=1024,
         PACKET_SIZE_BYTES=256,
         OUTSTANDING_LIMIT=128,
         MIN_DISTANCE=10,

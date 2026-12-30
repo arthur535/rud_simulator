@@ -22,9 +22,9 @@ class Message:
 
 
 class Workload:
-    """PACKET_COUNT PSNs split into messages. Atomics always take one PSN."""
+    """Build by message count, or by packet budget for legacy experiments."""
 
-    def __init__(self, count, packets, opcode, seed=0):
+    def __init__(self, count, packets, opcode, seed=0, *, message_count=None):
         if opcode != "mix" and opcode not in OPCODES:
             raise ValueError(f"OPCODE must be raw, mix or one of {', '.join(OPCODES)}")
         if type(packets) is not int or packets < 1:
@@ -32,9 +32,11 @@ class Workload:
         random = Random(seed)
         self.messages, self.by_offset = [], []
         offset = rsn = 0
-        while offset < count:
+        while (offset < count if message_count is None else len(self.messages) < message_count):
             op = random.choice(OPCODES) if opcode == "mix" else opcode
-            size = 1 if op in ATOMICS else min(packets, count - offset)
+            size = 1 if op in ATOMICS else packets
+            if message_count is None:
+                size = min(size, count - offset)
             consumes = op in CONSUMES_RQ
             message = Message(len(self.messages), offset, size, op, rsn if consumes else None)
             rsn += consumes

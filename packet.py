@@ -21,6 +21,7 @@ class DataPacket:
     # Extra fields do not take part in equality.
     ack_req: bool = field(default=False, compare=False)
     path: int = field(default=0, compare=False)
+    size_bytes: int = field(default=0, compare=False)
     op: str = field(default="", compare=False)  # "" is a raw PSN without a message layer.
     msg: int = field(default=0, compare=False)
     last: bool = field(default=False, compare=False)
@@ -35,6 +36,7 @@ class ResponsePacket:
     psn: int
     retr_id: int = 0
     value: int = 0
+    size_bytes: int = field(default=0, compare=False)
     path: int = field(default=0, compare=False)
 
 

@@ -28,7 +28,7 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(s.b.ack_psn, 99_999)
 
     def test_directed(self):
-        s = Simulator(63, 0, size=4096, low=0, high=0, delays={0: 5000}, record=True)
+        s = Simulator(63, 0, paths=63, size=4096, low=0, high=0, delays={0: 5000}, record=True)
         s.run()
         self.assertEqual(arrivals(s), [*range(1, 62), 0, 62])
         self.assertEqual(s.b.max_distance, 61)

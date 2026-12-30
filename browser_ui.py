@@ -10,25 +10,40 @@ from simulator import from_fields
 
 
 FIELDS = """
-PACKET_COUNT RX_PACKET_COUNT PACKET_SIZE_BYTES START_PSN RANDOM_SEED
+MESSAGE_COUNT RX_MESSAGE_COUNT MESSAGE_SIZE_BYTES PACKET_SIZE_BYTES START_PSN RANDOM_SEED
 OUTSTANDING_LIMIT MIN_DISTANCE MAX_DISTANCE FAR_COUNT_LIMIT MASK_FEEDBACK_LIMIT
 ACK_EVERY_N_PACKETS LINK_SPEED_GBPS DATA_MIN_DELAY_NS DATA_MAX_DELAY_NS
 DELAY_MODEL MAX_PATH_DELAY_NS ACK_MIN_DELAY_NS ACK_MAX_DELAY_NS DATA_DROP_RATE ACK_DROP_RATE EVENT_LIMIT
 RETRANSMISSION RETRY_TIMEOUT_NS RETRY_LIMIT PSN_WINDOW
-OPCODE MESSAGE_PACKETS RQ_DEPTH RQ_REPOST_NS MAX_RD_ATOMIC BAD_RKEY_MESSAGE
 PATHS BYTES_PER_PATH PATH_SKEW_NS
 """.split()
+
+
+def form_defaults(args):
+    """Open a legacy packet budget in the browser as that many single-packet messages."""
+    values = dict(getattr(args, "overrides", {}))
+    values["OUTSTANDING_LIMIT"] = args.outstanding_limit
+    count = values.pop("PACKET_COUNT", args.count)
+    reverse = values.pop("RX_PACKET_COUNT", args.rx_count)
+    if count is not None or reverse:
+        values["MESSAGE_SIZE_BYTES"] = values.get("PACKET_SIZE_BYTES", config.PACKET_SIZE_BYTES)
+    if count is not None:
+        values["MESSAGE_COUNT"] = count
+    if reverse is not None:
+        values["RX_MESSAGE_COUNT"] = reverse
+    if values.get("DELAY_MODEL") == "random":
+        values["DELAY_MODEL"] = "paths"
+    return values
 
 
 class Experiment:
     def __init__(self, args, summary):
         self.summary = summary
-        overrides = getattr(args, "overrides", {})
+        overrides = form_defaults(args)
         # Profile settings without a form field are applied to every run.
         self.hidden = {key: value for key, value in overrides.items() if key not in FIELDS}
         self.defaults = {key: overrides.get(key, getattr(config, key)) for key in FIELDS}
-        self.defaults.update(PACKET_COUNT=args.count, RX_PACKET_COUNT=args.rx_count,
-                             OUTSTANDING_LIMIT=args.outstanding_limit, REORDERING=args.reordering,
+        self.defaults.update(REORDERING=args.reordering,
                              CAPTURE_PACKETS=args.capture is not False, DEBUG_LOGGING=config.DEBUG_LOGGING)
         self.reset()
 
@@ -76,7 +91,7 @@ class Experiment:
         sim = self.sim
         if sim is None:
             return {"status": "READY"}
-        return dict(status=sim.status, events=sim.events, time_ns=sim.time_ps / 1000,
+        return dict(**sim.traffic_stats(), status=sim.status, events=sim.events, time_ns=sim.time_ps / 1000,
                     elapsed=sim.elapsed, sent=sim.a.sent + sim.b.sent,
                     total=sum(channel[3] for channel in sim.channels.values()),
                     received=sim.a.received + sim.b.received,
